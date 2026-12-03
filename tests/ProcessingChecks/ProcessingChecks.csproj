@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../msdocs-storage-bind-function-service-main/dotnet/ProcessImage/ProcessingPolicy.cs" Link="ProcessingPolicy.cs" />
+    <Compile Include="../../msdocs-storage-bind-function-service-main/dotnet/ProcessImage/ContactExtractor.cs" Link="ContactExtractor.cs" />
+  </ItemGroup>
+</Project>

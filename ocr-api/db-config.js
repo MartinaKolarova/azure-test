@@ -7,6 +7,9 @@ function buildDatabaseConfig(env, makeCredential) {
   const config = {
     server: env.DB_SERVER,
     database: env.DB_NAME,
+    connectionTimeout: 15000,
+    requestTimeout: 15000,
+    pool: { max: 3, min: 0, idleTimeoutMillis: 30000 },
     options: { encrypt: true, trustServerCertificate: false },
   };
   config.authentication = {

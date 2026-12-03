@@ -13,3 +13,24 @@
 # Optional OAuth/token files (pokud by se někdy objevily)
 **/credentials.json
 **/token.json
+
+# Offline synthetic C# checks
+/tests/PrivacyChecks/bin/
+/tests/PrivacyChecks/obj/
+/tests/ProcessingChecks/bin/
+/tests/ProcessingChecks/obj/
+/tests/SqlProcessingChecks/bin/
+/tests/SqlProcessingChecks/obj/
+/.audit-artifacts/
+
+# Private operational notes and environment-specific audit tools
+/AGENTS.md
+/docs/security-step-*.md
+/docs/security-step-*-evidence.json
+/docs/audit-*
+/scripts/audit-*
+/scripts/check-search-key-access.cjs
+/scripts/sql/audit-*
+/scripts/sql/verify-processing-migration-readonly.sql
+/tests/SqlProcessingChecks/
+/tests/search-key-access.test.cjs

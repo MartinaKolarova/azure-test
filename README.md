@@ -8,15 +8,17 @@ The project demonstrates an end-to-end AI/data pipeline for processing candidate
 
 The project processes uploaded candidate CVs using an event-driven Azure architecture.
 
-Current workflow:
+The OCR workflow extracts text and contact fields, then inserts a candidate
+record in a single Azure Function. Search indexes candidate records from SQL.
+This repository is a learning project; the frontend and API are intended for
+local development.
 
 ```text
 Azure Blob Storage
 → Azure Function Blob Trigger
 → Azure AI Vision OCR
+→ Contact extraction in the same Function
 → Azure SQL Database
-→ Azure Queue Storage
-→ Azure Function Queue Trigger
 → Azure AI Search
 → Node.js API
 → Azure AI Foundry model
@@ -31,7 +33,6 @@ Face API was originally considered, but it was removed from the project scope.
 
 - Azure Blob Storage
 - Azure Functions (.NET Isolated)
-- Azure Queue Storage
 - Azure SQL Database
 - Azure AI Vision OCR
 - Azure AI Search
@@ -52,11 +53,10 @@ Face API was originally considered, but it was removed from the project scope.
 - Extract OCR text using Azure AI Vision
 - Store extracted text in Azure SQL Database
 
-### Asynchronous Enrichment
+### Contact enrichment
 
-- Queue-based processing architecture
-- Candidate ID is sent to Azure Queue Storage
-- Queue Trigger Function enriches candidate records
+- Contacts and contact completeness are extracted before one complete SQL INSERT
+- A unique processing key prevents duplicate candidate inserts for the same blob version/request
 - Extracted candidate metadata includes:
   - full name
   - email
@@ -89,11 +89,7 @@ The API and search layer filter duplicates by default.
 
 Candidate records are indexed in Azure AI Search.
 
-Current index:
-
-```text
-candidates-index-v2
-```
+Set the index name through the API environment configuration.
 
 The `ocr_text` field uses the Czech Microsoft analyzer:
 
@@ -119,36 +115,34 @@ Current endpoints:
 ```text
 GET /candidates
 GET /candidates/:id
-GET /candidates/search/:text
-GET /candidates/rag/:question
-GET /candidates/rag-answer/:question
+POST /candidates/search
+POST /candidates/rag
+POST /candidates/rag-answer
 ```
 
 #### Search Endpoint
 
 ```text
-GET /candidates/search/:text
+POST /candidates/search
 ```
 
-Uses Azure AI Search to retrieve relevant candidates.
+Accepts JSON `{ "query": "professional skills" }`. Uses Azure AI Search to return up to five minimised candidate profiles (ID, name, redacted excerpt).
 
 #### RAG Preview Endpoint
 
 ```text
-GET /candidates/rag/:question
+POST /candidates/rag
 ```
 
-Retrieves relevant candidates from Azure AI Search and prepares the prompt/context for a model.
-
-This endpoint is useful for debugging the retrieval step.
+Accepts JSON `{ "question": "professional skills" }`. Returns up to three minimised profiles and the exact `messages` prepared for the model. The preview uses the same data boundary as the answer endpoint; it contains no raw API records. Treat the preview as personal data, not as a diagnostic log.
 
 #### RAG Answer Endpoint
 
 ```text
-GET /candidates/rag-answer/:question
+POST /candidates/rag-answer
 ```
 
-Retrieves relevant candidates from Azure AI Search, sends the selected context to an Azure AI Foundry model, and returns a generated answer.
+Accepts JSON `{ "question": "professional skills" }`. Retrieves up to three candidates, removes known/pattern-matched contacts from bounded excerpts, sends the allowlisted context to the model, and returns a generated answer. Text-bearing GET routes have been removed to keep questions out of URL logs. Update custom clients to POST; the frontend and local agents already use POST.
 
 The model is instructed to answer only from the provided candidate data and not invent missing information.
 
@@ -156,11 +150,7 @@ The model is instructed to answer only from the provided candidate data and not 
 
 The project uses Azure AI Foundry for model-based answer generation.
 
-Current model deployment:
-
-```text
-gpt-5-nano
-```
+Set the model deployment through the API environment configuration.
 
 The model is used only after retrieval from Azure AI Search.
 
@@ -197,7 +187,7 @@ The API includes basic safety measures for the RAG endpoint:
 - rate limiting for AI requests
 - question length validation
 - duplicate candidates filtered out
-- contact details are not sent to the model context
+- explicit contact fields and file metadata are excluded from model payloads; known and recognisable contacts are redacted from bounded free-text excerpts (heuristic, not guaranteed anonymisation)
 - technical error details are not exposed in API responses
 
 Secrets and API keys are stored in local environment variables and should not be committed to Git.
@@ -223,10 +213,23 @@ are separate; update each privately. Keep `.env` and `local.settings.json` ignor
 only by their owner (file mode `600` on macOS). Never put credentials in frontend
 code or `VITE_*` variables.
 
-Run `npm test` in `ocr-api` for synthetic local-access checks. These tests do not
-load credentials or contact Azure. SQL firewall rules based on the current
-Functions outbound IP list may need maintenance on the Consumption plan; they
-are separate from the API's local-only boundary.
+Run `npm test` in `ocr-api` for synthetic local-access, identity, privacy, API and
+agent checks. These tests do not load credentials or contact Azure.
+
+### Processing schema and supported input
+
+The Functions require the additive SQL migration in
+`scripts/sql/processing-v1.sql`; **do not deploy these Functions onto the old schema**.
+The pipeline performs OCR, extracts contacts and inserts one complete
+candidate in a single function. The migration adds one nullable processing key
+and a UNIQUE filtered index to candidates, with no new tables. Existing rows
+remain untouched. Completed duplicates skip OCR. Contact statuses keep their meaning.
+
+Supported input is JPEG/PNG or **single-page** PDF/TIFF, below 4 MB, with OCR text
+at most 4,000 characters. Oversized or multi-page documents are rejected as a whole.
+
+Run `dotnet run --project tests/ProcessingChecks` for offline synthetic processing
+checks and `dotnet run --project tests/PrivacyChecks` for error-handling checks.
 
 ### Local API SQL authentication with Microsoft Entra
 
@@ -253,16 +256,6 @@ authentication stops database access instead of falling back to SQL passwords.
    CLI account before acquiring SQL tokens, and checks the database user's
    object ID, `SELECT`, absence of candidate write/alter rights and absence of
    database `CONTROL` before returning the pool to route handlers.
-5. After live verification, remove the unused `DB_USER` and `DB_PASSWORD` entries
-   privately. After verifying cloud Functions with managed identity and retiring
-   any other consumers of the old accounts, run
-   `scripts/sql/retire-legacy-sql-users.sql` as a database administrator in the
-   application database. Select and execute the entire file as one batch. It
-   removes only `ocr_api_reader` and `ocr_functions_writer`, requires the Entra
-   replacement users to exist, and rolls back both removals on failure. It does
-   not prove that no other application uses those accounts; verify that before
-   running it. Restart the API and verify reads after the removal, then upload
-   one synthetic document to verify the cloud Functions flow.
 
 The Azure CLI profile in `ocr-api/.azure-sql/` contains sensitive cached login
 data. It is ignored by Git and created with owner-only directory permissions.
@@ -298,15 +291,8 @@ Azure Blob Storage
 ProcessImageUpload Function
     │
     ├── OCR extraction via Azure AI Vision
-    ├── Save OCR text to Azure SQL
-    └── Send Candidate ID to Queue
-                    │
-                    ▼
-         ProcessCandidateData Function
-                    │
-                    ├── Extract name/email/phone
-                    ├── Update SQL candidate record
-                    └── Mark duplicates by status
+    ├── Extract name/email/phone and contact completeness
+    └── Insert complete candidate into SQL with unique processing key
                     │
                     ▼
               Azure AI Search
@@ -333,7 +319,7 @@ This project demonstrates:
 - serverless document processing
 - OCR-based data extraction
 - SQL persistence
-- queue-based asynchronous processing
+- idempotent SQL insertion and bounded OCR processing
 - Azure AI Search indexing
 - Czech language search configuration
 - RAG architecture
@@ -353,21 +339,11 @@ Possible next steps:
 - add project documentation diagrams
 - explore agent-based workflows later
 
-Agent-based processing is not currently required. It may become useful later if the model needs to perform multi-step actions, such as retrieving details, comparing candidates, and updating candidate status.
+Experimental read-only agents are available in `ocr-api/local-agent.js` and `ocr-api/local-agent-chat.js`. Both share the same data-minimisation boundary. They can search and compare professional profiles; contacts and original OCR remain in the local UI. Chat retains at most two completed question/answer exchanges and no tool transcripts between turns. Type `reset` to clear its context and `exit` to close. Use professional queries without personal contact data; command-line arguments can remain in shell history.
 
 ## Status
 
-Work in progress / learning project.
+Learning experiment with documented operating limits.
 
-The project currently demonstrates a complete Azure-based OCR and RAG pipeline:
-
-```text
-Blob Storage
-→ Azure Functions
-→ Azure AI Vision OCR
-→ Azure SQL
-→ Azure AI Search
-→ Node.js API
-→ Azure AI Foundry
-→ React frontend
-```
+The repository documents the application architecture and local development
+workflow. Configuration for a particular Azure environment is maintained separately.

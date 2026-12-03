@@ -1,7 +1,27 @@
 {
     "version": "2.0",
+    "functionTimeout": "00:04:00",
+    "concurrency": { "dynamicConcurrencyEnabled": false },
+    "extensions": {
+        "blobs": { "maxDegreeOfParallelism": 1, "poisonBlobThreshold": 3 },
+        "queues": {
+            "batchSize": 1, "newBatchThreshold": 0, "maxDequeueCount": 3,
+            "visibilityTimeout": "00:05:00", "maxPollingInterval": "00:01:00",
+            "messageEncoding": "base64"
+        }
+    },
     "logging": {
+        "logLevel": {
+            "default": "Warning",
+            "Host.Results": "Information",
+            "Host.Aggregator": "Information",
+            "Function.ProcessCandidateData.User": "Information",
+            "Azure": "None",
+            "System.Net.Http.HttpClient": "None"
+        },
         "applicationInsights": {
+            "enableDependencyTracking": false,
+            "enableLiveMetrics": false,
             "samplingSettings": {
                 "isEnabled": true,
                 "excludedTypes": "Request"
